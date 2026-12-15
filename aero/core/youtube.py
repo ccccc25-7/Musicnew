@@ -211,7 +211,6 @@ class YouTube:
     async def save_cookies(self, urls: list[str]) -> None:
         if not urls:
             return
-        logger.info("Saving cookies from urls...")
         async with aiohttp.ClientSession() as session:
             for url in urls:
                 name = url.split("/")[-1]
@@ -220,7 +219,6 @@ class YouTube:
                     resp.raise_for_status()
                     with open(f"{self.cookie_dir}/{name}.txt", "wb") as fw:
                         fw.write(await resp.read())
-        logger.info(f"Cookies saved in {self.cookie_dir}.")
 
     def valid(self, url: str) -> bool:
         return bool(re.match(self.regex, url))
@@ -229,7 +227,7 @@ class YouTube:
         return bool(re.match(self.iregex, url))
 
     async def reset_primary(self) -> None:
-        logger.info("Primary YT API reset (Shruti API active).")
+        pass
 
     @staticmethod
     def cleanup(path) -> None:
@@ -261,7 +259,6 @@ class YouTube:
         return None
 
     async def search(self, query: str, m_id: int, video: bool = False) -> Track | None:
-        logger.info("API → yt-search: %r", query)
         try:
             _search = VideosSearch(query, limit=1, with_live=False)
             results = await _search.next()
@@ -270,9 +267,6 @@ class YouTube:
             return None
         if results and results["result"]:
             data = results["result"][0]
-            logger.info(
-                "API ← yt-search: %s | %s", data.get("id"), (data.get("title") or "")[:40]
-            )
             return Track(
                 id=data.get("id"),
                 channel_name=data.get("channel", {}).get("name"),
@@ -291,7 +285,6 @@ class YouTube:
         self, limit: int, user: str, url: str, video: bool = False
     ) -> list[Track]:
         tracks = []
-        logger.info("API → yt-playlist: %s (limit %d)", url, limit)
         try:
             plist = await Playlist.get(url)
             for data in (plist.get("videos") or [])[:limit]:
@@ -310,7 +303,6 @@ class YouTube:
                     video=video,
                 )
                 tracks.append(track)
-            logger.info("API ← yt-playlist: %d tracks", len(tracks))
         except Exception as ex:
             logger.warning("yt-playlist failed for %s: %s", url, ex)
         return tracks
@@ -445,12 +437,6 @@ class YouTube:
         duration: int = 0,
     ) -> str | None:
         if duration and duration > config.DL_HARD_LIMIT:
-            logger.info(
-                "Rejected %s: %ss exceeds hard limit of %ss.",
-                video_id,
-                duration,
-                config.DL_HARD_LIMIT,
-            )
             return None
         if video:
             return await download_video(video_id)
