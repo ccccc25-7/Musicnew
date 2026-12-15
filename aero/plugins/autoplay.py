@@ -195,7 +195,6 @@ async def _fetch_upnext(
             if len(tracks) >= limit:
                 break
 
-        logger.info("up-next ← %d tracks for %s", len(tracks), video_id)
         return tracks
     except Exception as e:
         logger.warning(f"up-next error: {e}")
@@ -241,21 +240,17 @@ def _pick_related(
         return True
 
     if prefer_myanmar:
-        # 1. Myanmar related song from a different channel/artist
         for t in tracks:
             if _valid(t, require_mm=True, diff_channel=True, check_kw=True):
                 return t
-        # 2. Myanmar related song (allow same artist/channel)
         for t in tracks:
             if _valid(t, require_mm=True, diff_channel=False, check_kw=False):
                 return t
 
-    # 3. Any related song (different channel)
     for t in tracks:
         if _valid(t, require_mm=False, diff_channel=True, check_kw=True):
             return t
 
-    # 4. Any related song (same channel allowed)
     for t in tracks:
         if _valid(t, require_mm=False, diff_channel=False, check_kw=False):
             return t
