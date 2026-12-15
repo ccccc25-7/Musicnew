@@ -223,6 +223,7 @@ class Inline:
                     self.btn(text=lang["support"], style="danger", emoji_id="5253665397319683502", url=config.SUPPORT_CHAT),
                     self.btn(text=lang["channel"], style="danger", emoji_id="5194968578956222329", url=config.SUPPORT_CHANNEL),
                 ],
+                [self.btn(text="❍ᴡηєʀ", style="success", emoji_id="5197667875707446017", url=config.DEV_USER)],
             ]
         )
 
