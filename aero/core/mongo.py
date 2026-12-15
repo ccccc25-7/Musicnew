@@ -16,7 +16,7 @@ class MongoDB:
         Initialize the MongoDB connection.
         """
         self.mongo = AsyncMongoClient(config.MONGO_URL, serverSelectionTimeoutMS=12500)
-        self.db = self.mongo.Aero
+        self.db = self.mongo.zarmusic
 
         self.admin_list = {}
         self.active_calls = {}
