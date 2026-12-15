@@ -21,7 +21,7 @@ def playlist_to_queue(chat_id: int, tracks: list) -> str:
 
 # Shown while the bot works (search + download). It is silently turned into the
 # now-playing thumbnail/card once ready — no "Searching…/Downloading…" text.
-LOADER_EMOJI = "<emoji id=5895512435384651275>🎶</emoji>"
+LOADER_EMOJI = "<emoji id=5895512435384651275>💌</emoji>"
 
 
 @app.on_message(
