@@ -195,7 +195,7 @@
     "restarting": "𝖱𝖾𝗌𝗍𝖺𝗋𝗍𝗂𝗇𝗀...",
     "skipped": "𝖲ᴛʀᴇᴀᴍ 𝖲ᴋɪᴘᴘᴇᴅ",
     "start_gp": "<blockquote><emoji id=6238004754044163412>🎶</emoji><b> 𝖤𝗅𝖾𝗏𝖺𝗍𝖾 𝖸𝗈𝗎𝗋 𝖠𝗎𝖽𝗂𝗈.</b>\n<b>𝖶𝖾𝗅𝖼𝗈𝗆𝖾 𝗍𝗈 {0} — 𝗍𝗁𝖾 𝖿𝗎𝗍𝗎𝗋𝖾 𝗈𝖿 𝗌𝗈𝗇𝗂𝖼 𝗂𝗆𝗆𝖾𝗋𝗌𝗂𝗈𝗇.</b></blockquote><blockquote><b>⬡ 𝖯𝗋𝖾𝗆𝗂𝗎𝗆 𝖰𝗎𝖺𝗅𝗂𝗍𝗒  |  𝖲𝖾𝖺𝗆𝗅𝖾𝗌𝗌 𝖲𝗍𝗋𝖾𝖺𝗆𝗂𝗇𝗀  |  𝖴𝗅𝗍𝗋𝖺-𝖫𝗈𝗐 𝖫𝖺𝗍𝖾𝗇𝖼𝗒</b></blockquote>",
-    "start_pm": "<blockquote><emoji id=5219834485389927168>🎶</emoji><b> ʜᴇʏ ʙᴧʙʏ</b>\n<b>ʏᴏᴜʀ ᴠɪʙᴇs ꜱєєм ꜱσ ғɪηє ᴛσᴅᴧʏ {0}</b></blockquote>\n<blockquote><emoji id=6172537761552142514>🎶</emoji><b> ⊚ ᴛʜɪꜱ ɪꜱ ˹ 𐌼 ᥙ s ɪ ᴄ ˼<emoji id=5775870512127283512>🎶</emoji></b>\n<b>➻ ᴍᴧɢɪᴄᴧʟ ϻυsɪᴄ • sιʟєηᴛ ғєєʟ </b></blockquote><blockquote><emoji id=5206587423269593472>🎶</emoji><b> ғσʀ ɢυɪᴅᴧηᴄє, ᴛᴧᴘ ᴏη ʜᴇʟᴘ </b></blockquote>",
+    "start_pm": "<blockquote><emoji id=5219834485389927168>🎶</emoji><b> ʜᴇʏ ʙᴧʙʏ</b>\n<b>ʏᴏᴜʀ ᴠɪʙᴇs ꜱєєм ꜱσ ғɪηє ᴛσᴅᴧʏ {0}</b></blockquote>\n<blockquote><emoji id=6172537761552142514>🎶</emoji><b> ⊚ ᴛʜɪꜱ ɪꜱ {1} <emoji id=5775870512127283512>🎶</emoji></b>\n<b>➻ ᴍᴧɢɪᴄᴧʟ ϻυsɪᴄ • sιʟєηᴛ ғєєʟ </b></blockquote><blockquote><emoji id=5206587423269593472>🎶</emoji><b> ғσʀ ɢυɪᴅᴧηᴄє, ᴛᴧᴘ ᴏη ʜᴇʟᴘ </b></blockquote>",
     "start_settings": "<u><b>{0} 𝖲𝖾𝗍𝗍𝗂𝗇𝗀𝗌</b></u>\n\n𝖢𝗅𝗂𝖼𝗄 𝖳𝗁𝖾 𝖡𝗎𝗍𝗍𝗈𝗇𝗌 𝖡𝖾𝗅𝗈𝗐 𝖳𝗈 𝖢𝗁𝖺𝗇𝗀𝖾 𝖳𝗁𝗂𝗌 𝖢𝗁𝖺𝗍'𝗌 𝖢𝗎𝗋𝗋𝖾𝗇𝗍 𝖲𝖾𝗍𝗍𝗂𝗇𝗀𝗌.",
     "stats_fetching": "𝖥𝖾𝗍𝖼𝗁𝗂𝗇𝗀 𝖲𝗍𝖺𝗍𝗌...",
     "stats_sudo": "\n\n<b>𝖬𝗈𝖽𝗎𝗅𝖾𝗌:</b> {0}\n<b>𝖯𝗅𝖺𝗍𝖿𝗈𝗋𝗆:</b> {1}\n<b>𝖱𝖺𝗆 𝖴𝗌𝖺𝗀𝖾:</b> <code>{2}𝖬𝖡 | {3}𝖦𝖡</code>\n<b>𝖢𝖯𝖴 𝖴𝗌𝖺𝗀𝖾:</b> <code>{4}% ({5} 𝖢𝗈𝗋𝖾𝗌)</code>\n<b>𝖲𝗍𝗈𝗋𝖺𝗀𝖾:</b> <code>{6}𝖦𝖡 | {7}𝖦𝖡</code>\n\n<b>𝖯𝗒𝗍𝗁𝗈𝗇:</b> <code>𝖵{8}</code>\n<b>𝖯𝗒𝗋𝗈𝗀𝗋𝖺𝗆:</b> <code>𝖵{9}</code>\n<b>𝖯𝗒𝖳𝗀𝖢𝖺𝗅𝗅𝗌:</b> <code>𝖵{10}</code>",
