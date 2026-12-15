@@ -49,9 +49,9 @@ class Config:
             url for url in getenv("COOKIES_URL", "").split(" ")
             if url and "batbin.me" in url
         ]
-        self.DEFAULT_THUMB = getenv("DEFAULT_THUMB", "https://i.ibb.co/3Yznt92V/x.jpg")
-        self.PING_IMG = getenv("PING_IMG", "https://i.ibb.co/3Yznt92V/x.jpg")
-        self.START_IMG = getenv("START_IMG", "https://i.ibb.co/fGQq6mRF/x.jpg")
+        self.DEFAULT_THUMB = getenv("DEFAULT_THUMB", "https://files.catbox.moe/onc6xg.jpg")
+        self.PING_IMG = getenv("PING_IMG", "https://files.catbox.moe/onc6xg.jpg")
+        self.START_IMG = getenv("START_IMG", "https://files.catbox.moe/onc6xg.jpg")
 
     def check(self):
         
