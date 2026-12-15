@@ -2,6 +2,8 @@
 # This file is part of AeroXMusic
 
 
+import asyncio
+import os
 import random
 import re
 import types as _types
@@ -14,12 +16,16 @@ from aero import aero, app, config, db, lang, logger, queue, yt
 from aero.helpers import Track, buttons, can_manage_vc, utils
 
 
-# ── Track memory ─────────────────────────────────────────────────────────────
+# ── Track memory & Prefetch cache ────────────────────────────────────────────
 
 _last_track: dict[int, str] = {}
 _last_track_id: dict[int, str] = {}
 _last_channel: dict[int, str] = {}
 _used_ids: dict[int, set] = {}
+
+# chat_id -> {"track": Track, "task": asyncio.Task | None, "source_id": str}
+_prefetched: dict[int, dict] = {}
+_prefetch_locks: dict[int, asyncio.Lock] = {}
 
 _MYANMAR_RE = re.compile(r"[\u1000-\u109F]")
 
@@ -38,9 +44,34 @@ _MYANMAR_NON_SONG_PHRASES = (
 )
 
 
+def _get_lock(chat_id: int) -> asyncio.Lock:
+    if chat_id not in _prefetch_locks:
+        _prefetch_locks[chat_id] = asyncio.Lock()
+    return _prefetch_locks[chat_id]
+
+
+def clear_prefetch(chat_id: int, remove_file: bool = True) -> None:
+    entry = _prefetched.pop(chat_id, None)
+    if not entry:
+        return
+
+    task: asyncio.Task | None = entry.get("task")
+    if task and not task.done():
+        task.cancel()
+
+    track: Track | None = entry.get("track")
+    if remove_file and track and track.file_path:
+        try:
+            if os.path.exists(track.file_path):
+                os.remove(track.file_path)
+        except Exception as e:
+            logger.debug(f"Prefetch cleanup error in {chat_id}: {e}")
+
+
 def remember_track(
     chat_id: int, title: str, track_id: str = "", channel: str = ""
 ) -> None:
+    prev_id = _last_track_id.get(chat_id, "")
     if title:
         _last_track[chat_id] = title
     if track_id:
@@ -48,6 +79,10 @@ def remember_track(
         _used_ids.setdefault(chat_id, set()).add(track_id)
     if channel:
         _last_channel[chat_id] = channel.lower()
+
+    if track_id and track_id != prev_id:
+        clear_prefetch(chat_id, remove_file=True)
+        asyncio.create_task(_schedule_prefetch(chat_id))
 
 
 def _is_myanmar_text(text: str) -> bool:
@@ -80,7 +115,6 @@ def _looks_like_non_song(title: str, channel: str = "") -> bool:
 # ── Primary: YouTube InnerTube "Up Next" ─────────────────────────────────────
 
 _INNERTUBE_URL = "https://www.youtube.com/youtubei/v1/next"
-# Public web client key used by youtube.com itself.
 _INNERTUBE_KEY = "AIzaSyAO_FJ2SlqU8Q4STEHLGCilw_Y9_11qcW8"
 
 
@@ -212,12 +246,13 @@ def _keyword_list(title: str) -> list[str]:
     return [w for w in cleaned.split() if w not in stop_words and len(w) >= 2]
 
 
-def _pick_related(
+def _rank_related(
     chat_id: int,
     tracks: list[Track],
     keywords: list[str],
     prefer_myanmar: bool = False,
-) -> Track | None:
+) -> list[Track]:
+    """စံနှုန်းကိုက်ညီတဲ့ သီချင်းတွေကို ဦးစားပေးအလိုက် စာရင်းစီပေးမယ်"""
     used_ids = _used_ids.setdefault(chat_id, set())
     last_channel = _last_channel.get(chat_id)
     max_dur = min(config.DURATION_LIMIT, 600)
@@ -239,23 +274,23 @@ def _pick_related(
                 return False
         return True
 
+    ordered: list[Track] = []
+    seen: set[str] = set()
+
+    def _collect(require_mm: bool, diff_channel: bool, check_kw: bool) -> None:
+        for t in tracks:
+            if t.id not in seen and _valid(t, require_mm, diff_channel, check_kw):
+                seen.add(t.id)
+                ordered.append(t)
+
     if prefer_myanmar:
-        for t in tracks:
-            if _valid(t, require_mm=True, diff_channel=True, check_kw=True):
-                return t
-        for t in tracks:
-            if _valid(t, require_mm=True, diff_channel=False, check_kw=False):
-                return t
+        _collect(require_mm=True, diff_channel=True, check_kw=True)
+        _collect(require_mm=True, diff_channel=False, check_kw=False)
 
-    for t in tracks:
-        if _valid(t, require_mm=False, diff_channel=True, check_kw=True):
-            return t
+    _collect(require_mm=False, diff_channel=True, check_kw=True)
+    _collect(require_mm=False, diff_channel=False, check_kw=False)
 
-    for t in tracks:
-        if _valid(t, require_mm=False, diff_channel=False, check_kw=False):
-            return t
-
-    return None
+    return ordered
 
 
 # ── Fallback 2: YouTube Data API (related title search, music category) ──────
@@ -357,13 +392,14 @@ async def _fetch_related(
 
 # ── Fallback 3: related keyword search ───────────────────────────────────────
 
-async def _keyword_fallback(
+async def _keyword_fallback_list(
     chat_id: int,
-    msg,
+    msg_id: int,
     title: str,
     used_ids: set,
     is_myanmar: bool = False,
-) -> Track | None:
+    max_candidates: int = 5,
+) -> list[Track]:
     keywords = _keyword_list(title)
     clean_title = re.sub(r"[\(\[\{].*?[\)\]\}]", "", title).strip() or title
 
@@ -388,7 +424,8 @@ async def _keyword_fallback(
         queries.append("romantic songs official audio")
 
     max_dur = min(config.DURATION_LIMIT, 600)
-    track = None
+    found: list[Track] = []
+    seen: set[str] = set()
 
     for idx, search_query in enumerate(queries):
         try:
@@ -419,7 +456,7 @@ async def _keyword_fallback(
             except Exception:
                 dur_sec = 0
 
-            if not vid_id or vid_id in used_ids:
+            if not vid_id or vid_id in used_ids or vid_id in seen:
                 continue
             if _looks_like_non_song(vid_title, vid_channel):
                 continue
@@ -430,14 +467,168 @@ async def _keyword_fallback(
             if idx < len(queries) - 1 and any(kw in vid_title.lower() for kw in keywords[:2]):
                 continue
 
-            track = await yt.search(vid_link, msg.id, video=False)
-            if track:
-                break
+            track = await yt.search(vid_link, msg_id, video=False)
+            if track and track.id:
+                seen.add(track.id)
+                found.append(track)
+                if len(found) >= max_candidates:
+                    return found
 
-        if track:
-            break
+    return found
 
-    return track
+
+# ── Candidate resolution & Skip-on-fail Download ─────────────────────────────
+
+async def _collect_candidates(
+    chat_id: int,
+    title: str,
+    last_id: str | None,
+    is_myanmar: bool,
+    msg_id: int = 0,
+    limit: int = 8,
+) -> list[Track]:
+    keywords = _keyword_list(title)
+    used_ids = _used_ids.setdefault(chat_id, set())
+
+    candidates: list[Track] = []
+    seen: set[str] = set()
+
+    def _extend(tracks: list[Track]) -> None:
+        for t in tracks:
+            if t.id and t.id not in seen and t.id not in used_ids:
+                seen.add(t.id)
+                candidates.append(t)
+
+    if last_id:
+        upnext_tracks = await _fetch_upnext(last_id, is_myanmar=is_myanmar)
+        _extend(_rank_related(chat_id, upnext_tracks, keywords, prefer_myanmar=is_myanmar))
+
+    if len(candidates) < limit:
+        related_tracks = await _fetch_related(title, is_myanmar=is_myanmar)
+        _extend(_rank_related(chat_id, related_tracks, keywords, prefer_myanmar=is_myanmar))
+
+    if len(candidates) < limit:
+        fb_tracks = await _keyword_fallback_list(
+            chat_id,
+            msg_id,
+            title,
+            used_ids,
+            is_myanmar=is_myanmar,
+            max_candidates=limit - len(candidates),
+        )
+        _extend(fb_tracks)
+
+    return candidates[:limit]
+
+
+async def _download_first_working(
+    chat_id: int,
+    candidates: list[Track],
+    abort_check=None,
+) -> Track | None:
+    """ဒေါင်းမရတဲ့ သီချင်းကို ကျော်ပြီး ဒေါင်းလို့ရတဲ့ သီချင်းရတဲ့အထိ ဆက်စမ်းဒေါင်းပေးမယ်"""
+    used_ids = _used_ids.setdefault(chat_id, set())
+
+    for track in candidates:
+        if abort_check and await abort_check():
+            return None
+        if not track.id or track.id in used_ids:
+            continue
+
+        if track.file_path and os.path.exists(track.file_path):
+            return track
+
+        try:
+            file_path = await yt.download(
+                track.id, video=False, duration=track.duration_sec
+            )
+        except Exception as e:
+            logger.debug(f"Download failed for {track.id} ({track.title}): {e}")
+            file_path = None
+
+        if file_path and os.path.exists(file_path):
+            track.file_path = file_path
+            return track
+
+        # ဒေါင်းမရတဲ့ သီချင်းကို ကျော်ပြီး used_ids ထဲ ထည့်မှတ်ထားမယ် (ထပ်မစမ်းမိအောင်)
+        logger.info(f"AutoPlay skipping undownloadable track [{track.title}] ({track.id})")
+        used_ids.add(track.id)
+
+    return None
+
+
+async def _prefetch_worker(chat_id: int, source_id: str, title: str, is_myanmar: bool) -> None:
+    try:
+        await asyncio.sleep(2)
+        if not await db.is_autoplay(chat_id):
+            return
+
+        candidates = await _collect_candidates(
+            chat_id=chat_id,
+            title=title,
+            last_id=source_id,
+            is_myanmar=is_myanmar,
+            limit=8,
+        )
+        if not candidates:
+            return
+
+        async def _should_abort() -> bool:
+            return (
+                not await db.is_autoplay(chat_id)
+                or _last_track_id.get(chat_id) != source_id
+            )
+
+        working_track = await _download_first_working(
+            chat_id, candidates, abort_check=_should_abort
+        )
+        if not working_track:
+            return
+
+        if await _should_abort():
+            try:
+                if working_track.file_path and os.path.exists(working_track.file_path):
+                    os.remove(working_track.file_path)
+            except Exception:
+                pass
+            return
+
+        entry = _prefetched.get(chat_id)
+        if entry is not None and entry.get("source_id") == source_id:
+            entry["track"] = working_track
+            logger.info(f"AutoPlay prefetched [{working_track.title}] in {chat_id}")
+
+    except asyncio.CancelledError:
+        raise
+    except Exception as e:
+        logger.debug(f"AutoPlay prefetch worker error in {chat_id}: {e}")
+
+
+async def _schedule_prefetch(chat_id: int) -> None:
+    async with _get_lock(chat_id):
+        if not await db.is_autoplay(chat_id):
+            return
+        title = _last_track.get(chat_id)
+        source_id = _last_track_id.get(chat_id, "")
+        if not title or not source_id:
+            return
+
+        existing = _prefetched.get(chat_id)
+        if existing and existing.get("source_id") == source_id:
+            return
+
+        clear_prefetch(chat_id, remove_file=True)
+        last_channel = _last_channel.get(chat_id, "")
+        is_myanmar = _is_myanmar_song(title, last_channel)
+
+        task = asyncio.create_task(
+            _prefetch_worker(chat_id, source_id, title, is_myanmar)
+        )
+        _prefetched[chat_id] = {
+            "track": None,
+            "task": task,
+            "source_id": source_id,
+        }
 
 
 async def try_autoplay(chat_id: int) -> bool:
@@ -449,7 +640,6 @@ async def try_autoplay(chat_id: int) -> bool:
         return False
 
     _lang = await lang.get_lang(chat_id)
-    used_ids = _used_ids.setdefault(chat_id, set())
     last_channel = _last_channel.get(chat_id, "")
     is_myanmar = _is_myanmar_song(title, last_channel)
 
@@ -459,45 +649,48 @@ async def try_autoplay(chat_id: int) -> bool:
             text=_lang["autoplay_searching"].format(title),
         )
 
-        track = None
-        keywords = _keyword_list(title)
+        track: Track | None = None
 
-        last_id = _last_track_id.get(chat_id)
-        if last_id:
-            upnext_tracks = await _fetch_upnext(last_id, is_myanmar=is_myanmar)
-            track = _pick_related(
-                chat_id, upnext_tracks, keywords, prefer_myanmar=is_myanmar
-            )
+        # ၁။ ကြိုဒေါင်းထားတာရှိမရှိ အရင်စစ်မယ်
+        entry = _prefetched.pop(chat_id, None)
+        if entry:
+            task: asyncio.Task | None = entry.get("task")
+            if task and not task.done():
+                try:
+                    await asyncio.wait_for(task, timeout=25)
+                except Exception:
+                    pass
+            prefetched_track: Track | None = entry.get("track")
+            if (
+                prefetched_track
+                and prefetched_track.file_path
+                and os.path.exists(prefetched_track.file_path)
+                and prefetched_track.id not in _used_ids.setdefault(chat_id, set())
+            ):
+                track = prefetched_track
 
+        # ၂။ ကြိုဒေါင်းထားတာ မရှိသေးရင် စာရင်းထဲက ဒေါင်းလို့ရတဲ့ သီချင်းရတဲ့အထိ ကျော်စမ်းဒေါင်းမယ်
         if not track:
-            related_tracks = await _fetch_related(title, is_myanmar=is_myanmar)
-            track = _pick_related(
-                chat_id, related_tracks, keywords, prefer_myanmar=is_myanmar
+            last_id = _last_track_id.get(chat_id)
+            candidates = await _collect_candidates(
+                chat_id=chat_id,
+                title=title,
+                last_id=last_id,
+                is_myanmar=is_myanmar,
+                msg_id=msg.id,
+                limit=8,
             )
+            if candidates:
+                await msg.edit_text(_lang["play_downloading"])
+                track = await _download_first_working(chat_id, candidates)
 
-        if not track:
-            track = await _keyword_fallback(
-                chat_id, msg, title, used_ids, is_myanmar=is_myanmar
-            )
-
-        if not track:
+        if not track or not track.file_path or not os.path.exists(track.file_path):
             await msg.edit_text(_lang["autoplay_not_found"])
             return False
 
         track.user = app.name
         queue.add(chat_id, track)
         remember_track(chat_id, track.title, track.id, track.channel_name)
-
-        if not track.file_path:
-            await msg.edit_text(_lang["play_downloading"])
-            track.file_path = await yt.download(
-                track.id, video=False, duration=track.duration_sec
-            )
-
-        if not track.file_path:
-            await msg.edit_text(_lang["error_no_file"].format(config.SUPPORT_CHAT))
-            queue.clear(chat_id)
-            return False
 
         track.message_id = msg.id
         await aero.play_media(chat_id=chat_id, message=msg, media=track)
@@ -557,6 +750,7 @@ aero.play_next = _types.MethodType(_patched_play_next, aero)
 async def autoplay_cb(_, query: types.CallbackQuery):
     chat_id = query.message.chat.id
     await db.set_autoplay(chat_id, True)
+    await _schedule_prefetch(chat_id)
     try:
         await query.message.delete()
     except Exception:
@@ -586,10 +780,12 @@ async def autoplay_cmd(_, m: types.Message):
 
     if sub in ("on", "enable", "1", "true"):
         await db.set_autoplay(chat_id, True)
+        await _schedule_prefetch(chat_id)
         return await m.reply_text(m.lang["autoplay_enabled"])
 
     if sub in ("off", "disable", "0", "false"):
         await db.set_autoplay(chat_id, False)
+        clear_prefetch(chat_id, remove_file=True)
         return await m.reply_text(m.lang["autoplay_disabled"])
 
     return await m.reply_text(m.lang["autoplay_usage"])
