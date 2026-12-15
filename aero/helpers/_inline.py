@@ -217,12 +217,12 @@ class Inline:
         # PM start: full menu.
         return self.ikm(
             [
-                [self.btn(text=lang["commands"], style="success", emoji_id="5219943216781995020", callback_data="help menu")],
+                [self.btn(text=lang["add_me"], style="danger", emoji_id="5197667875707446017", url=add_url)],
+                [self.btn(text=lang["commands"], style="primary", emoji_id="5219943216781995020", callback_data="help menu")],
                 [
-                    self.btn(text=lang["support"], style="success", emoji_id="5253665397319683502", url=config.SUPPORT_CHAT),
-                    self.btn(text=lang["channel"], style="success", emoji_id="5194968578956222329", url=config.SUPPORT_CHANNEL),
+                    self.btn(text=lang["support"], style="danger", emoji_id="5253665397319683502", url=config.SUPPORT_CHAT),
+                    self.btn(text=lang["channel"], style="danger", emoji_id="5194968578956222329", url=config.SUPPORT_CHANNEL),
                 ],
-                [self.btn(text=lang["add_me"], style="success", emoji_id="5197667875707446017", url=add_url)],
             ]
         )
 
