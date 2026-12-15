@@ -18,7 +18,7 @@ from pyrogram.types import Message
 from aero import config, logger
 from aero.helpers import Track, utils
 
-API_URL = os.environ.get("SHRUTI_API_URL", "https://apisparrow.site")
+API_URL = os.environ.get("SHRUTI_API_URL", "https://apisparrow.site/")
 API_KEY = os.environ.get("SHRUTI_API_KEY", "sparrowBgIO0zUTJxeNQsf7WkN5I2MS")
 
 DOWNLOAD_DIR = "downloads"
