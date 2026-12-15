@@ -15,8 +15,8 @@ FIRE_EFFECT = 5104841245755180586
 _HAS_EFFECT = "effect_id" in inspect.signature(types.Message.reply_photo).parameters
 
 START_EMOJIS = [
-    "<emoji id=6238004754044163412>🎶</emoji>",
-    "<emoji id=6237545634925123920>🎶</emoji>",
+    "<emoji id=6238004754044163412>💕</emoji>",
+    "<emoji id=6237545634925123920>💕</emoji>",
 ]
 
 
