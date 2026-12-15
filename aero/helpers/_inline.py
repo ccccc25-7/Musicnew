@@ -108,8 +108,8 @@ class Inline:
         ]
         rows.append(
             [
-                self.btn(text=_lang["back"], style="success", emoji_id=self.BACK_EMOJI, callback_data="help start"),
-                self.btn(text=_lang["close"], style="success", emoji_id=self.CLOSE_EMOJI, callback_data="help close"),
+                self.btn(text=_lang["back"], style="primary", emoji_id=self.BACK_EMOJI, callback_data="help start"),
+                self.btn(text=_lang["close"], style="danger", emoji_id=self.CLOSE_EMOJI, callback_data="help close"),
             ]
         )
         return self.ikm(rows)
@@ -120,9 +120,9 @@ class Inline:
         return self.ikm(
             [
                 [
-                    self.btn(text="◁", style="success", callback_data=f"help {cats[(i - 1) % len(cats)]}"),
+                    self.btn(text="◁", style="primary", callback_data=f"help {cats[(i - 1) % len(cats)]}"),
                     self.btn(text=_lang["back"], style="success", emoji_id=self.BACK_EMOJI, callback_data="help menu"),
-                    self.btn(text="▷", style="success", callback_data=f"help {cats[(i + 1) % len(cats)]}"),
+                    self.btn(text="▷", style="danger", callback_data=f"help {cats[(i + 1) % len(cats)]}"),
                 ],
                 [self.btn(text=_lang["close"], style="success", emoji_id=self.CLOSE_EMOJI, callback_data="help close")],
             ]
