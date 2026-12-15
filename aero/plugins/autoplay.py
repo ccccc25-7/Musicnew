@@ -15,6 +15,15 @@ from pyrogram import filters, types
 from aero import aero, app, config, db, lang, logger, queue, yt
 from aero.helpers import Track, buttons, can_manage_vc, utils
 
+# yt.py ထဲက get_autoplay ကို ချိတ်ဆက်အသုံးပြုမယ်
+try:
+    from aero.platforms.yt import get_autoplay as _api_get_autoplay
+except Exception:
+    try:
+        from aero.yt import get_autoplay as _api_get_autoplay
+    except Exception:
+        _api_get_autoplay = getattr(yt, "get_autoplay", None)
+
 
 # ── Track memory, File cleaner & Prefetch cache ────────────────────────────
 
@@ -152,15 +161,17 @@ def remember_track(
     chat_id: int, title: str, track_id: str = "", channel: str = ""
 ) -> None:
     prev_id = _last_track_id.get(chat_id, "")
+    clean_id = track_id.split("v=")[-1].split("&")[0].strip() if track_id else ""
     if title:
         _last_track[chat_id] = title
-    if track_id:
-        _last_track_id[chat_id] = track_id
-        _mark_used_id(chat_id, track_id)
+    if clean_id:
+        _last_track_id[chat_id] = clean_id
+        _mark_used_id(chat_id, clean_id)
     if channel:
         _last_channel[chat_id] = channel.lower()
 
-    if track_id and track_id != prev_id:
+    # သီချင်းစဖွင့်တာနဲ့ Video ID နဲ့ ဆက်စပ်သီချင်းကို ချက်ချင်း ကြိုဆွဲမယ်
+    if clean_id and clean_id != prev_id:
         clear_prefetch(chat_id, remove_file=True)
         cleanup_chat_files(chat_id, keep_latest=1)
         asyncio.create_task(_schedule_prefetch(chat_id))
@@ -193,7 +204,92 @@ def _looks_like_non_song(title: str, channel: str = "") -> bool:
     return False
 
 
-# ── Primary: YouTube InnerTube "Up Next" ─────────────────────────────────────
+# ── Primary by YT Video ID: API `/autoplay` (`get_autoplay`) ───────────────
+
+def _parse_duration_to_sec(raw_dur) -> tuple[str, int]:
+    if isinstance(raw_dur, (int, float)):
+        sec = int(raw_dur)
+        mins, secs = divmod(max(0, sec), 60)
+        return f"{mins}:{secs:02d}", sec
+    s = str(raw_dur or "").strip()
+    if not s:
+        return "0:00", 0
+    if s.isdigit():
+        sec = int(s)
+        mins, secs = divmod(max(0, sec), 60)
+        return f"{mins}:{secs:02d}", sec
+    return s, utils.to_seconds(s)
+
+
+async def _fetch_api_autoplay(
+    video_id: str | None, seed_id: str | None = None, limit: int = 15
+) -> list[Track]:
+    if not _api_get_autoplay or not video_id:
+        return []
+    clean_vid = video_id.split("v=")[-1].split("&")[0].strip()
+    clean_seed = seed_id.split("v=")[-1].split("&")[0].strip() if seed_id else clean_vid
+    try:
+        raw_tracks = await _api_get_autoplay(
+            video_id=clean_vid,
+            seed_id=clean_seed,
+        )
+    except Exception as e:
+        logger.debug(f"API autoplay fetch error [{clean_vid}]: {e}")
+        return []
+
+    if not raw_tracks:
+        return []
+
+    parsed: list[Track] = []
+    for item in raw_tracks:
+        if not isinstance(item, dict):
+            continue
+        vid = (
+            item.get("video_id")
+            or item.get("id")
+            or item.get("vidid")
+            or ""
+        )
+        link = item.get("url") or item.get("link") or ""
+        if not vid and "v=" in link:
+            vid = link.split("v=")[-1].split("&")[0]
+        vid = str(vid).strip()
+        if not vid or len(vid) < 3 or vid == clean_vid:
+            continue
+
+        title = str(item.get("title") or "").strip()[:50]
+        channel = str(
+            item.get("channel")
+            or item.get("channel_name")
+            or item.get("author")
+            or ""
+        ).strip()[:30]
+        dur_str, dur_sec = _parse_duration_to_sec(
+            item.get("duration") or item.get("duration_sec") or item.get("length")
+        )
+        thumb = str(
+            item.get("thumbnail") or item.get("thumb") or ""
+        ).split("?")[0]
+
+        parsed.append(
+            Track(
+                id=vid,
+                channel_name=channel,
+                duration=dur_str,
+                duration_sec=dur_sec,
+                title=title or vid,
+                url=link or f"https://www.youtube.com/watch?v={vid}",
+                thumbnail=thumb,
+                view_count="",
+            )
+        )
+        if len(parsed) >= limit:
+            break
+
+    return parsed
+
+
+# ── Secondary by YT Video ID: YouTube InnerTube "Up Next" ───────────────────
 
 _INNERTUBE_URL = "https://www.youtube.com/youtubei/v1/next"
 _INNERTUBE_KEY = "AIzaSyAO_FJ2SlqU8Q4STEHLGCilw_Y9_11qcW8"
@@ -202,9 +298,9 @@ _INNERTUBE_KEY = "AIzaSyAO_FJ2SlqU8Q4STEHLGCilw_Y9_11qcW8"
 async def _fetch_upnext(
     video_id: str, limit: int = 25, is_myanmar: bool = False
 ) -> list[Track]:
-    """Fetch YouTube's own 'Up Next' recommendation list for a video."""
     if not video_id:
         return []
+    clean_vid = video_id.split("v=")[-1].split("&")[0].strip()
     payload = {
         "context": {
             "client": {
@@ -214,17 +310,16 @@ async def _fetch_upnext(
                 "gl": "MM" if is_myanmar else "US",
             }
         },
-        "videoId": video_id,
+        "videoId": clean_vid,
     }
     try:
         async with aiohttp.ClientSession() as session:
             async with session.post(
                 f"{_INNERTUBE_URL}?key={_INNERTUBE_KEY}",
                 json=payload,
-                timeout=aiohttp.ClientTimeout(20),
+                timeout=aiohttp.ClientTimeout(12),
             ) as resp:
                 if resp.status != 200:
-                    logger.warning("up-next: HTTP %s", resp.status)
                     return []
                 data = await resp.json()
 
@@ -244,7 +339,7 @@ async def _fetch_upnext(
             if lv.get("contentType") != "LOCKUP_CONTENT_TYPE_VIDEO":
                 continue
             vid_id = lv.get("contentId")
-            if not vid_id:
+            if not vid_id or vid_id == clean_vid:
                 continue
 
             meta = lv.get("metadata", {}).get("lockupMetadataViewModel", {})
@@ -312,7 +407,7 @@ async def _fetch_upnext(
 
         return tracks
     except Exception as e:
-        logger.warning(f"up-next error: {e}")
+        logger.debug(f"up-next error: {e}")
         return []
 
 
@@ -341,7 +436,7 @@ def _rank_related(
             return False
         if _looks_like_non_song(track.title, track.channel_name):
             return False
-        if track.duration_sec < 75 or track.duration_sec > max_dur:
+        if track.duration_sec > 0 and (track.duration_sec < 60 or track.duration_sec > max_dur):
             return False
         if require_mm and not _is_myanmar_song(track.title, track.channel_name):
             return False
@@ -387,7 +482,7 @@ def _iso8601_to_seconds(duration: str) -> int:
 async def _fetch_related(
     title: str, limit: int = 15, is_myanmar: bool = False
 ) -> list[Track]:
-    if not config.YT_DATA_API_KEY:
+    if not getattr(config, "YT_DATA_API_KEY", None):
         return []
     base = "https://www.googleapis.com/youtube/v3"
     query_str = f"{title} myanmar song" if is_myanmar else f"{title} song"
@@ -405,10 +500,9 @@ async def _fetch_related(
     try:
         async with aiohttp.ClientSession() as session:
             async with session.get(
-                f"{base}/search", params=params, timeout=aiohttp.ClientTimeout(15)
+                f"{base}/search", params=params, timeout=aiohttp.ClientTimeout(12)
             ) as resp:
                 if resp.status != 200:
-                    logger.warning("yt-data search: HTTP %s", resp.status)
                     return []
                 data = await resp.json()
 
@@ -423,10 +517,9 @@ async def _fetch_related(
                 "key": config.YT_DATA_API_KEY,
             }
             async with session.get(
-                f"{base}/videos", params=duration_params, timeout=aiohttp.ClientTimeout(15)
+                f"{base}/videos", params=duration_params, timeout=aiohttp.ClientTimeout(12)
             ) as resp:
                 if resp.status != 200:
-                    logger.warning("yt-data videos: HTTP %s", resp.status)
                     return []
                 vdata = await resp.json()
 
@@ -462,8 +555,7 @@ async def _fetch_related(
                     )
                 )
             return tracks
-    except Exception as e:
-        logger.warning(f"yt-data search error: {e}")
+    except Exception:
         return []
 
 
@@ -507,7 +599,7 @@ async def _keyword_fallback_list(
     found: list[Track] = []
     seen: set[str] = set()
 
-    for idx, search_query in enumerate(queries):
+    for search_query in queries:
         try:
             search = VideosSearch(search_query, limit=15)
             search_data = await search.next()
@@ -539,7 +631,7 @@ async def _keyword_fallback_list(
                 continue
             if _looks_like_non_song(vid_title, vid_channel):
                 continue
-            if dur_sec < 75 or dur_sec > max_dur:
+            if dur_sec > 0 and (dur_sec < 60 or dur_sec > max_dur):
                 continue
             if is_myanmar and not _is_myanmar_song(vid_title, vid_channel):
                 continue
@@ -578,14 +670,26 @@ async def _collect_candidates(
                 seen.add(t.id)
                 candidates.append(t)
 
+    # ၁။ YT Video ID နဲ့ တိုက်ရိုက်ဆက်စပ်တဲ့ API `/autoplay` စာရင်းကို အရင်ယူမယ်
     if last_id:
+        api_tracks = await _fetch_api_autoplay(
+            video_id=last_id,
+            seed_id=last_id,
+            limit=limit + 5,
+        )
+        _extend(_rank_related(chat_id, api_tracks, keywords, prefer_myanmar=is_myanmar))
+
+    # ၂။ YT Video ID နဲ့ InnerTube Up Next မှ ထပ်ဖြည့်မယ်
+    if len(candidates) < limit and last_id:
         upnext_tracks = await _fetch_upnext(last_id, is_myanmar=is_myanmar)
         _extend(_rank_related(chat_id, upnext_tracks, keywords, prefer_myanmar=is_myanmar))
 
+    # ၃။ YouTube Data API မှ ထပ်ဖြည့်မယ်
     if len(candidates) < limit:
         related_tracks = await _fetch_related(title, is_myanmar=is_myanmar)
         _extend(_rank_related(chat_id, related_tracks, keywords, prefer_myanmar=is_myanmar))
 
+    # ၄။ Keyword search မှ ထပ်ဖြည့်မယ်
     if len(candidates) < limit:
         fb_tracks = await _keyword_fallback_list(
             chat_id,
@@ -636,7 +740,7 @@ async def _download_first_working(
 
 async def _prefetch_worker(chat_id: int, source_id: str, title: str, is_myanmar: bool) -> None:
     try:
-        await asyncio.sleep(2)
+        # နှောင့်နှေးမှုမရှိဘဲ သီချင်းစဖွင့်တာနဲ့ Video ID နဲ့ ဆက်စပ်သီချင်းကို ချက်ချင်း ကြိုဆွဲမယ်
         if not await db.is_autoplay(chat_id):
             return
 
@@ -669,7 +773,7 @@ async def _prefetch_worker(chat_id: int, source_id: str, title: str, is_myanmar:
         entry = _prefetched.get(chat_id)
         if entry is not None and entry.get("source_id") == source_id:
             entry["track"] = working_track
-            logger.info(f"AutoPlay prefetched [{working_track.title}] in {chat_id}")
+            logger.info(f"AutoPlay prefetched [{working_track.title}] from {source_id} in {chat_id}")
 
     except asyncio.CancelledError:
         raise
@@ -718,19 +822,14 @@ async def try_autoplay(chat_id: int) -> bool:
 
     msg = None
     try:
-        msg = await app.send_message(
-            chat_id=chat_id,
-            text=_lang["autoplay_searching"].format(title),
-        )
-
-        # ၁။ ကြိုဒေါင်းထားပြီးသား ဖိုင်ရှိရင် အရင်ယူမယ်
+        # ၁။ ကြိုဒေါင်းထားပြီးသား ဖိုင်ရှိရင် အရင်ယူပြီး တန်းဖွင့်မယ်
         track: Track | None = None
         entry = _prefetched.pop(chat_id, None)
         if entry:
             task: asyncio.Task | None = entry.get("task")
             if task and not task.done():
                 try:
-                    await asyncio.wait_for(task, timeout=25)
+                    await asyncio.wait_for(task, timeout=12)
                 except Exception:
                     pass
             prefetched_track: Track | None = entry.get("track")
@@ -741,6 +840,11 @@ async def try_autoplay(chat_id: int) -> bool:
                 and not _is_used_id(chat_id, prefetched_track.id)
             ):
                 track = prefetched_track
+
+        msg = await app.send_message(
+            chat_id=chat_id,
+            text=_lang["autoplay_searching"].format(title),
+        )
 
         # ၂။ မရှိသေးရင် (သို့မဟုတ်) ဒေါင်းမရရင် error မပြဘဲ နောက်တစ်ပုဒ်ကို ဆက်တိုက် ကျော်ဒေါင်းမယ်
         for round_idx in range(5):
@@ -754,7 +858,7 @@ async def try_autoplay(chat_id: int) -> bool:
                 seed_id = _last_track_id.get(chat_id)
             elif round_idx == 1:
                 seed_title = "မြန်မာသီချင်း" if is_myanmar else "popular songs"
-                seed_id = None
+                seed_id = _last_track_id.get(chat_id)
             else:
                 seed_title = random.choice(
                     _SAFE_FALLBACK_QUERIES_MM if is_myanmar else _SAFE_FALLBACK_QUERIES_EN
@@ -775,10 +879,9 @@ async def try_autoplay(chat_id: int) -> bool:
                 if track:
                     break
 
-            await asyncio.sleep(1)
+            await asyncio.sleep(0.5)
 
         if not track or not track.file_path or not os.path.exists(track.file_path):
-            # Error message မပြဘဲ message ကို ရှင်းပြီး နောက်တစ်ခါ ထပ်စမ်းနိုင်အောင် false ပြန်မယ်
             try:
                 await msg.delete()
             except Exception:
@@ -837,13 +940,12 @@ async def _patched_play_next(self, chat_id: int) -> None:
 
     if not has_next and not await db.get_call(chat_id):
         if await db.is_autoplay(chat_id):
-            # Autoplay ဖွင့်ထားရင် မရပ်သွားအောင် ဆက်တိုက် ထပ်ကြိုးစားမယ်
             for _ in range(3):
                 if not await db.is_autoplay(chat_id):
                     break
                 if await try_autoplay(chat_id):
                     break
-                await asyncio.sleep(2)
+                await asyncio.sleep(1)
         else:
             cleanup_chat_files(chat_id, keep_latest=0)
             await _queue_ended_prompt(chat_id)
