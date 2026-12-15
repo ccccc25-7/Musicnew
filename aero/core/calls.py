@@ -115,7 +115,7 @@ class TgCall(PyTgCalls):
                             media=InputMediaPhoto(
                                 media=_thumb,
                                 caption=text,
-                                has_spoiler=True,
+                                has_spoiler=False,
                             ),
                             reply_markup=keyboard,
                         )
@@ -127,7 +127,7 @@ class TgCall(PyTgCalls):
                             chat_id=chat_id,
                             photo=_thumb,
                             caption=text,
-                            has_spoiler=True,
+                            has_spoiler=False,
                             reply_markup=keyboard,
                         )
                     else:
@@ -222,20 +222,6 @@ class TgCall(PyTgCalls):
             if isinstance(update, types.StreamEnded):
                 if update.stream_type == types.StreamEnded.Type.AUDIO:
                     await self.play_next(update.chat_id)
-            elif isinstance(update, types.UpdatedGroupCallParticipant):
-                # Real-time VC join detection while an assistant is in the call
-                # (e.g. music playing) — instant, no membership/poll needed.
-                if update.action == types.GroupCallParticipant.Action.JOINED:
-                    from aero.plugins.vc import notify_vc_join
-
-                    # Pass the assistant in this chat — it has met the joining
-                    # peer, so it can resolve names the bot can't.
-                    ub = await db.get_client(update.chat_id)
-                    asyncio.create_task(
-                        notify_vc_join(
-                            update.chat_id, update.participant.user_id, ub
-                        )
-                    )
             elif isinstance(update, types.ChatUpdate):
                 if update.status in [
                     types.ChatUpdate.Status.KICKED,
